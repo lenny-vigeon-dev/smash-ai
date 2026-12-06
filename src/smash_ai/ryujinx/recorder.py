@@ -120,8 +120,14 @@ class FightRecorder:
         *,
         fps: int = 60,
         codec: str = "auto",
+        output_size: tuple[int, int] = OUTPUT_SIZE,
         extra: dict | None = None,
     ) -> None:
+        # output_size is the saved video's size; the capture itself is always the
+        # native game area and is scaled down by ffmpeg. Must be even (yuv420p).
+        if output_size[0] % 2 or output_size[1] % 2:
+            raise ValueError(f"output_size {output_size} must have even sides")
+        self.output_size = output_size
         self.hwnd = hwnd
         self.forwarder = forwarder
         self.out_dir = Path(out_dir)
@@ -177,8 +183,8 @@ class FightRecorder:
             shutil.which("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error",
             "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{width}x{height}", "-framerate", str(self.fps), "-i", "-",
         ]
-        if (width, height) != OUTPUT_SIZE:
-            cmd += ["-vf", f"scale={OUTPUT_SIZE[0]}:{OUTPUT_SIZE[1]}:flags=lanczos"]
+        if (width, height) != self.output_size:
+            cmd += ["-vf", f"scale={self.output_size[0]}:{self.output_size[1]}:flags=lanczos"]
         cmd += [*_pick_codec(self.codec), "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(self.out_dir / "video.mp4")]
         self._ffmpeg = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
 
@@ -247,7 +253,7 @@ class FightRecorder:
             "duration_s": frames / self.fps,
             "first_frame_offset_s": t_first,
             "capture_size": [x1 - x0, y1 - y0],
-            "video_size": list(OUTPUT_SIZE),
+            "video_size": list(self.output_size),
             "screen_region": list(self._region),
             "codec": self.codec,
             "input_events": len(ev),

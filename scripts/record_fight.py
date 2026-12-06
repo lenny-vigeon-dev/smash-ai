@@ -18,7 +18,7 @@ automatically; use --controller xinput / xinput:N / sdl:<name or index> to
 choose. Needs ffmpeg on PATH and the emulator window fully visible on the
 primary monitor. Fights are scored live in the console (see smash_ai.evaluator; --no-score
 turns it off). Each fight is saved to recordings/<timestamp>_<n>/ as
-video.mp4 (1080p60), inputs.npz, score.csv and meta.json (see smash_ai.ryujinx.recorder).
+video.mp4 (1080p60 by default, --resolution to shrink), inputs.npz, score.csv and meta.json (see smash_ai.ryujinx.recorder).
 """
 
 import argparse
@@ -47,9 +47,26 @@ parser.add_argument("--max-minutes", type=float, default=10.0, help="safety cap 
 parser.add_argument("--show-logs", action="store_true", help="show Ryujinx's console log (hidden by default)")
 parser.add_argument("--score-delay", type=float, default=7.0, help="seconds after the fight is triggered before scoring starts (the intro shows fake percents)")
 parser.add_argument("--no-score", action="store_true", help="don't score the fight live")
+parser.add_argument("--resolution", default="1080", help="saved video size: 1080 | 720 | 540 | 360 (16:9 heights) or WxH (default 1080 = 1920x1080)")
 parser.add_argument("--fps", type=int, default=60)
 parser.add_argument("--codec", default="auto", choices=["auto", "h264_nvenc", "libx264"])
 args = parser.parse_args()
+
+
+def parse_resolution(text: str) -> tuple[int, int]:
+    text = text.lower().rstrip("p")
+    if "x" in text:
+        width, height = (int(part) for part in text.split("x"))
+    else:
+        height = int(text)
+        width = round(height * 16 / 9 / 2) * 2
+    return width, height
+
+
+try:
+    output_size = parse_resolution(args.resolution)
+except ValueError:
+    parser.error(f"bad --resolution {args.resolution!r} (e.g. 720, 720p or 1280x720)")
 
 session_dir = Path(args.out) / f"{datetime.datetime.now():%Y%m%d_%H%M%S}"
 saved = 0
@@ -77,7 +94,7 @@ with SmashInstance(instance_id=0, hide_logs=not args.show_logs) as instance:  # 
 
             out_dir = session_dir / f"{saved + 1:02d}"
             recorder = FightRecorder(
-                instance.hwnd, forwarder, out_dir, fps=args.fps, codec=args.codec,
+                instance.hwnd, forwarder, out_dir, fps=args.fps, codec=args.codec, output_size=output_size,
                 extra={"controller": description, "auto": args.auto},
             )
             recorder.start()
