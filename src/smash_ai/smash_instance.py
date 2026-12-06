@@ -92,10 +92,12 @@ class SmashInstance(RyujinxInstance):
         docked: bool = True,
         resolution_scaling: ResolutionScaling = "x1",
         factor: float = 1.0,
+        hide_logs: bool = False,
     ) -> None:
         super().__init__(
             instance_id=instance_id, title_id=title_id, game_path=game_path, window_size=window_size,
             docked=docked, resolution_scaling=resolution_scaling, factor=factor,
+            hide_logs=hide_logs,
         )
         self.output_resolution = output_resolution
         self.output_fps = output_fps

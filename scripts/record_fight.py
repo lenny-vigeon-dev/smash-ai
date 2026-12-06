@@ -44,6 +44,8 @@ parser.add_argument("--auto", action="store_true", help="navigate to the fight a
 parser.add_argument("--character", default="lucina", help="with --auto: fighter slug")
 parser.add_argument("--ruleset", default="lvl 3", help='with --auto: ruleset name')
 parser.add_argument("--max-minutes", type=float, default=10.0, help="safety cap per fight")
+parser.add_argument("--show-logs", action="store_true", help="show Ryujinx's console log (hidden by default)")
+parser.add_argument("--score-delay", type=float, default=7.0, help="seconds after the fight is triggered before scoring starts (the intro shows fake percents)")
 parser.add_argument("--no-score", action="store_true", help="don't score the fight live")
 parser.add_argument("--fps", type=int, default=60)
 parser.add_argument("--codec", default="auto", choices=["auto", "h264_nvenc", "libx264"])
@@ -52,7 +54,7 @@ args = parser.parse_args()
 session_dir = Path(args.out) / f"{datetime.datetime.now():%Y%m%d_%H%M%S}"
 saved = 0
 
-with SmashInstance(instance_id=0) as instance:  # default window: native 1920x1080 game area
+with SmashInstance(instance_id=0, hide_logs=not args.show_logs) as instance:  # default window: native 1920x1080 game area
     source, description = open_controller(instance.pad, args.controller)
     print(f"[record] controller: {description}")
     forwarder = InputForwarder(instance.pad, source)
@@ -85,6 +87,8 @@ with SmashInstance(instance_id=0) as instance:  # default window: native 1920x10
                 evaluator, t_start, total, last = MatchEvaluator(), time.monotonic(), [0.0], [None]
 
                 def on_frame(frame):
+                    if time.monotonic() - t_start < args.score_delay:
+                        return  # intro cinematic: HUD shows placeholder percents
                     step = evaluator.update(frame)
                     if step.done and step.p1_won is None:
                         return  # result already announced
@@ -105,7 +109,7 @@ with SmashInstance(instance_id=0) as instance:  # default window: native 1920x10
                     print(f"[score] fight total {total[0]:+.2f}")
             try:
                 reason = wait_for_match_end(instance.hwnd, recorder, max_seconds=args.max_minutes * 60,
-                                            on_frame=on_frame, frame_every=0.1)
+                                            on_frame=on_frame, frame_every=0.2)
             except KeyboardInterrupt:
                 reason = "interrupted"
             meta = recorder.stop()

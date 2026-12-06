@@ -57,7 +57,10 @@ class RyujinxInstance:
         docked: bool = True,
         resolution_scaling: ResolutionScaling = "x1",
         factor: float = 1.0,
+        hide_logs: bool = False,
     ) -> None:
+        # hide_logs discards Ryujinx's console output (its log file is kept).
+        #
         # window_size is the window's *client* size, Ryujinx's own menu/status
         # bars included. The default, 1920x1137, leaves a game area of exactly
         # 1920x1080 (35px menu bar + 22px status bar): a 1:1 view of the docked
@@ -90,6 +93,7 @@ class RyujinxInstance:
         self.docked = docked
         self.resolution_scaling = resolution_scaling
         self.factor = factor
+        self.hide_logs = hide_logs
         # Validate eagerly rather than at start_instance().
         check_render_options(resolution_scaling, factor)
 
@@ -149,7 +153,7 @@ class RyujinxInstance:
             resolution_scaling=self.resolution_scaling,
             factor=self.factor,
         )
-        self.proc = launch_instance(self.instance_id, game_file=self.game_path)
+        self.proc = launch_instance(self.instance_id, game_file=self.game_path, hide_logs=self.hide_logs)
         lock_path.write_text(str(self.proc.pid), encoding="utf-8")
         self.hwnd = find_main_window_by_pid(self.proc.pid, timeout=timeout)
         self._capture = BackgroundCapture(self.hwnd)
