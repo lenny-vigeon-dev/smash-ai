@@ -17,6 +17,7 @@ from smash_ai.ryujinx.frame import extract_frame
 from smash_ai.ryujinx.gamepad import NINTENDO_A, NINTENDO_B, NINTENDO_X
 from smash_ai.ryujinx.instance import RyujinxInstance
 from smash_ai.ryujinx.instance_setup import ResolutionScaling
+from smash_ai.ryujinx import xinput
 
 # Smash Ultimate's default control scheme (unchanged since Smash 4): Attack
 # on A, Special on B, Jump on X (or Y -- X chosen here), Shield on either
@@ -25,6 +26,33 @@ from smash_ai.ryujinx.instance_setup import ResolutionScaling
 # needed for them).
 _SHIELD_BUTTON = "zl"
 _GRAB_BUTTON = "l"
+
+_TRIGGER_PRESSED = 64  # of 255: how far a trigger must be pulled to count as shield
+
+
+def pad_state_to_smash_input(state: xinput.PadState) -> dict:
+    """Converts a raw controller snapshot (xinput.PadState, e.g. a recorded
+    frame) into `SmashInstance.send_smash_input` keyword arguments.
+
+    Buttons are read by position, as Ryujinx maps them: Xbox B is Nintendo A
+    (attack), Xbox A is Nintendo B (special), X and Y are both jump, either
+    trigger is shield and either shoulder is grab. Everything else (d-pad
+    taunts, start, stick clicks) is dropped -- use the raw state if you need it.
+    """
+    b = state.buttons
+
+    def axis(value: int) -> float:
+        return max(-1.0, min(1.0, value / 32767))
+
+    return {
+        "l_stick": (axis(state.lx), axis(state.ly)),
+        "r_stick": (axis(state.rx), axis(state.ry)),
+        "jump": bool(b & (xinput.X | xinput.Y)),
+        "attack": bool(b & xinput.B),
+        "special": bool(b & xinput.A),
+        "shield": state.lt >= _TRIGGER_PRESSED or state.rt >= _TRIGGER_PRESSED,
+        "grab": bool(b & (xinput.LEFT_SHOULDER | xinput.RIGHT_SHOULDER)),
+    }
 
 
 class FightSmashInstance:
@@ -60,7 +88,7 @@ class SmashInstance(RyujinxInstance):
         output_is_rgb: bool = False,
         game_path: str = str(GAME_FILE),
         title_id: str = GAME_TITLE_ID,
-        window_size: tuple[int, int] = (1920, 1092),
+        window_size: tuple[int, int] = (1920, 1137),
         docked: bool = True,
         resolution_scaling: ResolutionScaling = "x1",
         factor: float = 1.0,

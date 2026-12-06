@@ -57,7 +57,7 @@ def prepare_instance(
     *,
     title_id: str,
     window_w: int = 1920,
-    window_h: int = 1092,
+    window_h: int = 1137,
     docked: bool = True,
     resolution_scaling: ResolutionScaling = "x1",
     factor: float = 1.0,

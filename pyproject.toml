@@ -4,9 +4,11 @@ version = "0.1.0"
 description = "Add your description here"
 requires-python = ">=3.12"
 dependencies = [
+    "dxcam>=0.3.0",
     "numpy>=2.5.5",
     "opencv-python>=5.1.0.95",
     "pillow>=13.0.0",
+    "pygame-ce>=2.5.8",
     "pywin32>=312",
     "vgamepad>=0.2.0",
 ]

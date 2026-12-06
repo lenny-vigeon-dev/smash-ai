@@ -1,0 +1,98 @@
+"""Record fights you play yourself, for imitation-learning data.
+
+Boots the emulator to the main menu and hands it over: you play with your own
+controller (forwarded to the emulator), navigating the menus yourself. Recording
+starts when you press + on the "Ready to Fight" screen and stops when the
+results screen appears; then it waits for the next fight. Ctrl+C ends the
+session (and stops a recording in progress).
+
+    uv run python scripts/record_fight.py
+    uv run python scripts/record_fight.py --matches 5
+    uv run python scripts/record_fight.py --auto --character lucina --ruleset "lvl 3"
+
+--auto drives the menus itself (ruleset + character) and starts recording at
+once, instead of waiting for you; useful for testing.
+
+Controllers: a Nintendo Switch Pro Controller (or anything SDL knows) is picked
+automatically; use --controller xinput / xinput:N / sdl:<name or index> to
+choose. Needs ffmpeg on PATH and the emulator window fully visible on the
+primary monitor. Each fight is saved to recordings/<timestamp>_<n>/ as
+video.mp4 (1080p60), inputs.npz and meta.json (see smash_ai.ryujinx.recorder).
+"""
+
+import argparse
+import datetime
+import sys
+import time
+from pathlib import Path
+
+import win32gui
+
+from smash_ai.navigator import boot_to_main_hub
+from smash_ai.recording_session import wait_for_match_end, wait_for_match_start
+from smash_ai.ryujinx.input_source import open_controller
+from smash_ai.ryujinx.recorder import FightRecorder, InputForwarder
+from smash_ai.smash_instance import SmashInstance
+
+parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+parser.add_argument("--matches", type=int, default=None, help="stop after this many recorded fights (default: until Ctrl+C)")
+parser.add_argument("--out", default="recordings", help="parent folder for recordings")
+parser.add_argument("--controller", default="auto", help="auto | xinput | xinput:N | sdl:<name or index>")
+parser.add_argument("--auto", action="store_true", help="navigate to the fight automatically instead of letting you")
+parser.add_argument("--character", default="lucina", help="with --auto: fighter slug")
+parser.add_argument("--ruleset", default="lvl 3", help='with --auto: ruleset name')
+parser.add_argument("--max-minutes", type=float, default=10.0, help="safety cap per fight")
+parser.add_argument("--fps", type=int, default=60)
+parser.add_argument("--codec", default="auto", choices=["auto", "h264_nvenc", "libx264"])
+args = parser.parse_args()
+
+session_dir = Path(args.out) / f"{datetime.datetime.now():%Y%m%d_%H%M%S}"
+saved = 0
+
+with SmashInstance(instance_id=0) as instance:  # default window: native 1920x1080 game area
+    source, description = open_controller(instance.pad, args.controller)
+    print(f"[record] controller: {description}")
+    forwarder = InputForwarder(instance.pad, source)
+
+    try:
+        if args.auto:
+            instance.start_fight(args.ruleset, args.character)
+            forwarder.start()
+        else:
+            instance.start_instance()
+            boot_to_main_hub(instance.hwnd, instance.pad)
+            forwarder.start()
+            print("[record] over to you: pick a ruleset and fighter, then press + on 'Ready to Fight' to start recording")
+
+        while win32gui.IsWindow(instance.hwnd) and (args.matches is None or saved < args.matches):
+            if not args.auto:
+                print("[record] waiting for a fight (press + on 'Ready to Fight')...")
+                if not wait_for_match_start(instance.hwnd, forwarder):
+                    break
+
+            out_dir = session_dir / f"{saved + 1:02d}"
+            recorder = FightRecorder(
+                instance.hwnd, forwarder, out_dir, fps=args.fps, codec=args.codec,
+                extra={"controller": description, "auto": args.auto},
+            )
+            recorder.start()
+            print(f"[record] RECORDING -> {out_dir}")
+            try:
+                reason = wait_for_match_end(instance.hwnd, recorder, max_seconds=args.max_minutes * 60)
+            except KeyboardInterrupt:
+                reason = "interrupted"
+            meta = recorder.stop()
+            saved += 1
+            print(f"[record] stopped ({reason}): {meta['duration_s']:.1f}s, {meta['frames']} frames "
+                  f"({meta['dup_frames']} duplicated), {meta['input_events']} input events")
+            if meta["error"]:
+                print(f"[record] problem: {meta['error']}", file=sys.stderr)
+            if reason in ("interrupted", "window closed", "error") or args.auto:
+                break
+            time.sleep(1.0)
+    except KeyboardInterrupt:
+        print("\n[record] interrupted")
+    finally:
+        forwarder.stop()
+
+print(f"[record] done, {saved} fight(s) saved under {session_dir}")

@@ -105,3 +105,17 @@ class VirtualPad:
         self.gamepad.left_joystick_float(x_value_float=left_stick[0], y_value_float=left_stick[1])
         self.gamepad.right_joystick_float(x_value_float=right_stick[0], y_value_float=right_stick[1])
         self.gamepad.update()
+
+    def set_raw(self, state) -> None:
+        """Sets the pad from a raw XInput snapshot (xinput.PadState): the button
+        bitmask, 0..255 triggers and signed 16-bit sticks are copied as-is.
+        Used to forward a physical controller unchanged."""
+        report = self.gamepad.report
+        report.wButtons = state.buttons
+        report.bLeftTrigger = state.lt
+        report.bRightTrigger = state.rt
+        report.sThumbLX = state.lx
+        report.sThumbLY = state.ly
+        report.sThumbRX = state.rx
+        report.sThumbRY = state.ry
+        self.gamepad.update()

@@ -52,9 +52,11 @@ Every template and coordinate lives in one "canonical" frame: the raw window
 capture with Ryujinx's menu/status bars cut off, trimmed to a centred 16:9
 (so a wider or taller window never adds black bars), then resized to
 1920x1080 (`ryujinx/frame.py`: `capture_game()`). Because of that, navigation
-works at any window size (verified from 1000x900 to the default 1920x1092).
-The default window is 1920x1092 (the largest Windows allows on a 1080p
-monitor; pass `window_size=` to change it). The render resolution is set per
+works at any window size (verified from 1000x900 to the default 1920x1137).
+The default window is 1920x1137, which leaves a game area of exactly
+1920x1080 (plus Ryujinx's 35px menu bar and 22px status bar), i.e. a 1:1 view
+of the docked render; on a 1080p monitor Windows clamps the window and the
+game area shrinks a little. Pass `window_size=` to change it. The render resolution is set per
 instance with `docked` (1080p, or 720p handheld when `False`) and
 `resolution_scaling` (`"x1"`..`"x4"`, or `"custom"` together with
 `factor=<float>`), e.g.:
@@ -149,6 +151,43 @@ match start, driven by `smash_ai.navigator.boot_to_fight`.
 `scripts/window_size_test.py` (whole flow at a given window size) are the
 validation scripts for the navigation code.
 
+## Recording a fight you play yourself
+
+To give the model moves it would never discover on its own, record human play:
+
+```
+uv run python scripts/controller_test.py   # once: check your pad's mapping
+uv run python scripts/record_fight.py
+```
+
+It boots an instance and forwards your real controller to the emulator through
+a virtual pad. You drive the menus yourself (pick your character, set up the
+match). Recording starts when you press `+` on the "Ready to Fight" screen and
+stops automatically when the results screen appears (a few seconds of tail are
+kept). Flags: `--matches N` (record several in a row), `--auto` (navigate to
+the match with the bot instead of by hand; needs `--character`/`--ruleset`),
+`--controller` (pick a pad). Each match writes
+`recordings/<timestamp>.../`:
+
+- `video.mp4` -- 1920x1080, constant 60 fps, H.264 (NVENC if available).
+- `inputs.npz` -- per video frame: `buttons` (XInput bitmask), `lt`/`rt`
+  (0-255), `lx`/`ly`/`rx`/`ry` (int16, y up), `frame_time`, `frame_dup`; plus
+  the raw change log (`event_*`). `smash_instance.pad_state_to_smash_input()`
+  converts a state to `send_smash_input` arguments.
+- `meta.json` -- frame count, duplicated frames, duration, errors.
+
+Notes:
+
+- Controllers are read through SDL (`ryujinx/sdl_controller.py`), so a genuine
+  Switch Pro Controller works; XInput pads work too (`ryujinx/input_source.py`).
+- Needs `ffmpeg` on PATH and the emulator window fully visible on the primary
+  monitor (DXGI desktop duplication via `dxcam`: don't cover or move it).
+- If capture falls behind, missing frames repeat the previous one and are
+  flagged in `frame_dup`, so video time equals wall time. A warm-up stall of
+  ~20 duplicated frames at the start is normal.
+- Emulator input lag: a press shows on screen ~8-10 frames (130-170 ms) later.
+- End detection (`results.py`) matches the results-screen rank banner.
+
 ## Project layout
 
 `src/smash_ai/ryujinx/` is a generic Ryujinx automation layer — nothing in it
@@ -187,8 +226,8 @@ Everything else in `src/smash_ai/` is Smash Ultimate-specific:
 - `paths.py` — this game's title ID, NSP path, and templates directory
   (generic paths like `RYUJINX_EXE` live in `ryujinx/paths.py` instead).
 
-`scripts/` holds standalone validation/calibration scripts (not a public
-API).
+`scripts/` holds standalone scripts: examples, validation (`pick_character_test`,
+`window_size_test`), calibration (`calibrate_rulesets`) and `record_fight`.
 
 ## Known limitations
 

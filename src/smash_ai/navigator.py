@@ -50,8 +50,11 @@ CHARSELECT_STEP_GAP = 1.6
 # Push hold time scales with the distance still to cover (clamped) rather than
 # being fixed -- covers large distances in fewer steps while still allowing
 # small, precise corrections close to the target.
-CHARSELECT_STEP_HOLD_MIN = 0.08
 CHARSELECT_STEP_HOLD_MAX = 0.45
+CHARSELECT_FINE_HOLD = 0.2  # below this the hold stays put and the stick deflection shrinks instead
+CHARSELECT_FINE_MAGNITUDE_MIN = 0.25
+CHARSELECT_FINE_MAGNITUDE_FLOOR = 0.12
+CHARSELECT_DAMP_FLOOR = 0.2
 CHARSELECT_STEP_HOLD_SCALE = 490.0  # canonical px of cursor travel per second of hold
 # Before confirming, look again after a short settle pause and require the
 # same fighter to still be hovered. Verified empirically: a run once confirmed
@@ -210,6 +213,8 @@ def pick_character(
     # fighters are both known, and cut sharply whenever a push flies off the grid.
     scale = CHARSELECT_STEP_HOLD_SCALE
     homed = False
+    last_dir: tuple[int, int] | None = None
+    damp = 1.0
     pending: tuple[tuple[float, float], float, float, float] | None = None  # (start px, sx, sy, hold)
 
     def _show(shot, hovered, status: str) -> None:
@@ -266,13 +271,28 @@ def pick_character(
                 distance = abs(cells) * TILE_W
                 sx, sy = math.copysign(1.0, cells), 0.0
                 axis = "col"
-            hold = max(
-                CHARSELECT_STEP_HOLD_MIN,
-                min(CHARSELECT_STEP_HOLD_MAX, distance / scale * boost),
-            )
-            _show(shot, hovered, f"at ({row},{col}) -> {axis} {cells:+d}, hold {hold:.2f}s")
-            pending = (last_pos, sx, sy, hold)
-            _stick_push(pad, sx, sy, hold, CHARSELECT_STEP_GAP)
+            # Direction flips (we overshot) shrink the next push; any other
+            # push resets the damping.
+            direction = (int(sx), int(sy))
+            if last_dir is not None and direction == (-last_dir[0], -last_dir[1]):
+                damp = max(CHARSELECT_DAMP_FLOOR, damp * 0.6)
+            else:
+                damp = 1.0
+            last_dir = direction
+
+            hold_raw = distance / scale * boost
+            if hold_raw >= CHARSELECT_FINE_HOLD:
+                hold, magnitude = min(CHARSELECT_STEP_HOLD_MAX, hold_raw), 1.0
+            else:
+                # Short full-deflection taps coast several tiles on momentum, so
+                # small moves use a gentler stick instead of an ever shorter hold.
+                hold = CHARSELECT_FINE_HOLD
+                magnitude = max(CHARSELECT_FINE_MAGNITUDE_MIN, hold_raw / CHARSELECT_FINE_HOLD)
+            magnitude = max(CHARSELECT_FINE_MAGNITUDE_FLOOR, magnitude * damp)
+            _show(shot, hovered, f"at ({row},{col}) -> {axis} {cells:+d}, hold {hold:.2f}s x{magnitude:.2f}")
+            # Only full-deflection, longer pushes are a clean speed measurement.
+            pending = (last_pos, sx, sy, hold) if magnitude == 1.0 and hold >= CHARSELECT_FINE_HOLD else None
+            _stick_push(pad, sx * magnitude, sy * magnitude, hold, CHARSELECT_STEP_GAP)
             continue
 
         last_hovered = None

@@ -53,15 +53,17 @@ class RyujinxInstance:
         update_path: str | None = None,
         dlc_path: list[str] | None = None,
         nb_controller: int = 1,
-        window_size: tuple[int, int] = (1920, 1092),
+        window_size: tuple[int, int] = (1920, 1137),
         docked: bool = True,
         resolution_scaling: ResolutionScaling = "x1",
         factor: float = 1.0,
     ) -> None:
         # window_size is the window's *client* size, Ryujinx's own menu/status
-        # bars included. The default is the largest Windows allows on a 1080p
-        # screen (it clamps the height to screen height + 12), which leaves a
-        # 1840x1035 game area -- ~96% of the docked 1080p render.
+        # bars included. The default, 1920x1137, leaves a game area of exactly
+        # 1920x1080 (35px menu bar + 22px status bar): a 1:1 view of the docked
+        # 1080p render, which is what recordings want. It needs a screen taller
+        # than that; on a 1080p monitor Windows clamps the window height and
+        # the game area shrinks (everything still works, just not 1:1).
         #
         # docked / resolution_scaling / factor set the *render* resolution:
         # (1080p docked, 720p handheld) times x1..x4, or times `factor` when
