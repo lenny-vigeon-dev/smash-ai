@@ -7,8 +7,10 @@ End:   the post-match results screen appears.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 
 import cv2
+import numpy as np
 import win32gui
 
 from smash_ai.navigator import SCREENS_LIBRARY_DIR
@@ -52,10 +54,19 @@ def wait_for_match_start(hwnd: int, forwarder: InputForwarder, *, timeout: float
     return False
 
 
-def wait_for_match_end(hwnd: int, recorder: FightRecorder, *, max_seconds: float = 600.0, tail: float = 3.0) -> str:
+def wait_for_match_end(
+    hwnd: int,
+    recorder: FightRecorder,
+    *,
+    max_seconds: float = 600.0,
+    tail: float = 3.0,
+    on_frame: Callable[[np.ndarray], None] | None = None,
+    frame_every: float = _SCREEN_EVERY,
+) -> str:
     """Blocks while a fight is being recorded and returns why it stopped:
     "results" (the results screen showed up; `tail` seconds are kept after it),
-    "timeout", "window closed" or "error"."""
+    "timeout", "window closed" or "error". `on_frame(canonical_bgr)` is called
+    every `frame_every` seconds with the latest game frame (e.g. to score it live)."""
     start = time.monotonic()
     hits = 0
     while True:
@@ -67,8 +78,11 @@ def wait_for_match_end(hwnd: int, recorder: FightRecorder, *, max_seconds: float
             return "timeout"
         frame = recorder.latest_frame  # reuse the recorder's capture: PrintWindow polling stutters the video
         if frame is not None:
-            hits = hits + 1 if is_results_screen(cv2.resize(frame, CANONICAL_SIZE, interpolation=cv2.INTER_AREA)) else 0
+            canonical = cv2.resize(frame, CANONICAL_SIZE, interpolation=cv2.INTER_AREA)
+            if on_frame is not None:
+                on_frame(canonical)
+            hits = hits + 1 if is_results_screen(canonical) else 0
         if hits >= 2:  # two checks in a row, so a lone glitchy frame can't end it
             time.sleep(tail)
             return "results"
-        time.sleep(_SCREEN_EVERY)
+        time.sleep(frame_every)

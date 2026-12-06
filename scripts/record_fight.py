@@ -16,8 +16,9 @@ once, instead of waiting for you; useful for testing.
 Controllers: a Nintendo Switch Pro Controller (or anything SDL knows) is picked
 automatically; use --controller xinput / xinput:N / sdl:<name or index> to
 choose. Needs ffmpeg on PATH and the emulator window fully visible on the
-primary monitor. Each fight is saved to recordings/<timestamp>_<n>/ as
-video.mp4 (1080p60), inputs.npz and meta.json (see smash_ai.ryujinx.recorder).
+primary monitor. Fights are scored live in the console (see smash_ai.evaluator; --no-score
+turns it off). Each fight is saved to recordings/<timestamp>_<n>/ as
+video.mp4 (1080p60), inputs.npz, score.csv and meta.json (see smash_ai.ryujinx.recorder).
 """
 
 import argparse
@@ -28,6 +29,7 @@ from pathlib import Path
 
 import win32gui
 
+from smash_ai.evaluator import MatchEvaluator
 from smash_ai.navigator import boot_to_main_hub
 from smash_ai.recording_session import wait_for_match_end, wait_for_match_start
 from smash_ai.ryujinx.input_source import open_controller
@@ -42,6 +44,7 @@ parser.add_argument("--auto", action="store_true", help="navigate to the fight a
 parser.add_argument("--character", default="lucina", help="with --auto: fighter slug")
 parser.add_argument("--ruleset", default="lvl 3", help='with --auto: ruleset name')
 parser.add_argument("--max-minutes", type=float, default=10.0, help="safety cap per fight")
+parser.add_argument("--no-score", action="store_true", help="don't score the fight live")
 parser.add_argument("--fps", type=int, default=60)
 parser.add_argument("--codec", default="auto", choices=["auto", "h264_nvenc", "libx264"])
 args = parser.parse_args()
@@ -77,11 +80,36 @@ with SmashInstance(instance_id=0) as instance:  # default window: native 1920x10
             )
             recorder.start()
             print(f"[record] RECORDING -> {out_dir}")
+            on_frame, score_log, finish_score = None, [], lambda: None
+            if not args.no_score:
+                evaluator, t_start, total, last = MatchEvaluator(), time.monotonic(), [0.0], [None]
+
+                def on_frame(frame):
+                    step = evaluator.update(frame)
+                    if step.done and step.p1_won is None:
+                        return  # result already announced
+                    t = time.monotonic() - t_start
+                    total[0] += step.reward
+                    score_log.append((t, step.p1, step.p2, step.reward))
+                    if (step.p1, step.p2) != last[0] or step.done:
+                        last[0] = (step.p1, step.p2)
+                        end = ("  -- " + ("YOU WIN" if step.p1_won else "YOU LOSE")) if step.done else ""
+                        print(f"[score] {t:6.1f}s  you {step.p1:3d}%  opponent {step.p2:3d}%  "
+                              f"reward {step.reward:+.2f}  total {total[0]:+.2f}{end}")
+
+                def finish_score():
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    with open(out_dir / "score.csv", "w") as f:
+                        f.write("t,p1_percent,p2_percent,reward\n")
+                        f.writelines(f"{t:.2f},{a},{b},{r:.4f}\n" for t, a, b, r in score_log)
+                    print(f"[score] fight total {total[0]:+.2f}")
             try:
-                reason = wait_for_match_end(instance.hwnd, recorder, max_seconds=args.max_minutes * 60)
+                reason = wait_for_match_end(instance.hwnd, recorder, max_seconds=args.max_minutes * 60,
+                                            on_frame=on_frame, frame_every=0.1)
             except KeyboardInterrupt:
                 reason = "interrupted"
             meta = recorder.stop()
+            finish_score()
             saved += 1
             print(f"[record] stopped ({reason}): {meta['duration_s']:.1f}s, {meta['frames']} frames "
                   f"({meta['dup_frames']} duplicated), {meta['input_events']} input events")

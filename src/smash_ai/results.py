@@ -60,3 +60,16 @@ def results_score(canonical_bgr: np.ndarray) -> float:
 
 def is_results_screen(canonical_bgr: np.ndarray) -> bool:
     return results_score(canonical_bgr) >= THRESHOLD
+
+
+# The red "P1" tag sits at the top left of the results screen when player 1 won;
+# when they lost it sits on the runner-up panel instead. Measured: 0.235 vs 0.0.
+_P1_TAG = (70, 140, 290, 260)  # x0, y0, x1, y1
+_P1_TAG_MIN_RED = 0.1
+
+
+def p1_won(canonical_bgr: np.ndarray) -> bool:
+    """On a results screen, whether player 1 came first."""
+    x0, y0, x1, y1 = _P1_TAG
+    b, g, r = (canonical_bgr[y0:y1, x0:x1, c].astype(np.int16) for c in range(3))
+    return float(((r > 170) & (g < 80) & (b < 90)).mean()) >= _P1_TAG_MIN_RED
