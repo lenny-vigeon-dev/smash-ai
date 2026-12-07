@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pywintypes
 import win32api
 import win32con
 import win32gui
@@ -20,12 +21,20 @@ from smash_ai.ryujinx.background_capture import BackgroundCapture
 from smash_ai.ryujinx.capture import find_main_window_by_pid
 from smash_ai.ryujinx.frame import crop_game
 from smash_ai.ryujinx.gamepad import VirtualPad
-from smash_ai.ryujinx.instance_setup import ResolutionScaling, check_render_options, instance_dir, prepare_instance
+from smash_ai.ryujinx.instance_setup import (
+    ResolutionScaling,
+    check_render_options,
+    instance_dir,
+    prepare_instance,
+    sync_cache_in,
+    sync_cache_out,
+)
 from smash_ai.ryujinx.keyboard_input import focus
 from smash_ai.ryujinx.launcher import launch_instance
 
 _LOCK_FILENAME = "smash_ai_instance.lock"
 _STILL_ACTIVE = 259  # Win32 GetExitCodeProcess sentinel for "still running"
+_SHUTDOWN_TIMEOUT = 15.0  # seconds to wait for a clean exit before killing it
 
 
 def _lock_path(instance_id: int) -> Path:
@@ -153,6 +162,7 @@ class RyujinxInstance:
             resolution_scaling=self.resolution_scaling,
             factor=self.factor,
         )
+        sync_cache_in(self.instance_id, self.title_id)
         self.proc = launch_instance(self.instance_id, game_file=self.game_path, hide_logs=self.hide_logs)
         lock_path.write_text(str(self.proc.pid), encoding="utf-8")
         self.hwnd = find_main_window_by_pid(self.proc.pid, timeout=timeout)
@@ -168,15 +178,43 @@ class RyujinxInstance:
         if self._capture is not None:
             self._capture.stop()
             self._capture = None
-        if self.hwnd is not None:
-            win32gui.PostMessage(self.hwnd, win32con.WM_CLOSE, 0, 0)
+        proc = self.proc
+        # The window may already be gone -- closed by hand, or by the
+        # process having already exited on its own -- in which case
+        # PostMessage would raise instead of just doing nothing.
+        if self.hwnd is not None and win32gui.IsWindow(self.hwnd):
+            try:
+                win32gui.PostMessage(self.hwnd, win32con.WM_CLOSE, 0, 0)
+            except pywintypes.error:
+                pass
             self.hwnd = None
-        elif self.proc is not None:
-            # hwnd was never found (e.g. start_instance() failed partway
-            # through, after launch but before the window showed up) -- fall
-            # back to killing the process directly so it doesn't leak.
-            self.proc.terminate()
+        elif proc is not None:
+            # No window to close (hwnd never found, or already gone) --
+            # terminate() on an already-exited process is a harmless no-op,
+            # so this is also the fallback when the user closed it by hand.
+            self.hwnd = None
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        if proc is not None:
+            # WM_CLOSE above is async -- wait for the process to actually
+            # exit (so it's done flushing its cache files to disk) before
+            # syncing them out; force-kill it if it won't close in time.
+            try:
+                proc.wait(timeout=_SHUTDOWN_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
         self.proc = None
+        if proc is not None:
+            try:
+                sync_cache_out(self.instance_id, self.title_id)
+            except OSError as exc:
+                print(f"[instance {self.instance_id}] couldn't sync shader cache back out: {exc}")
 
     def __enter__(self) -> "RyujinxInstance":
         return self

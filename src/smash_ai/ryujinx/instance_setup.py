@@ -88,6 +88,9 @@ def prepare_instance(
     (root / "mods").mkdir(parents=True, exist_ok=True)
     (root / "sdcard").mkdir(parents=True, exist_ok=True)
 
+    # Shader/CPU cache: see sync_cache_in/sync_cache_out -- pulled in fresh on
+    # every start_instance() (not just the first), not seeded here.
+
     # Keys (tiny files, just copy).
     for name in KEY_FILES:
         src = REFERENCE_RYUJINX_DATA_DIR / "system" / name
@@ -114,6 +117,64 @@ def prepare_instance(
         docked=docked, resolution_scaling=resolution_scaling, factor=factor,
     )
     return root
+
+
+def _cache_dir(instance_id: int, title_id: str) -> Path:
+    return instance_dir(instance_id) / "games" / title_id / "cache"
+
+
+def _shared_cache_dir(title_id: str) -> Path:
+    # The same "original spot" the reference Ryujinx install itself uses --
+    # not a project-owned copy, so manual play and every automated instance
+    # both draw from and contribute to one pool.
+    return REFERENCE_RYUJINX_DATA_DIR / "games" / title_id / "cache"
+
+
+def _dir_size(path: Path) -> int:
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) if path.exists() else -1
+
+
+def _replace_dir(dst: Path, src: Path) -> None:
+    """Makes `dst` a copy of `src` (no-op if `src` doesn't exist or they
+    already look identical by total size -- cheap short-circuit for the
+    common case where nothing changed since the last sync). Copies to a
+    sibling temp dir first and swaps it in, so a crash mid-copy can't leave
+    `dst` half-overwritten."""
+    if not src.exists() or _dir_size(dst) == _dir_size(src):
+        return
+    tmp = dst.with_name(dst.name + ".tmp_sync")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    shutil.copytree(src, tmp)
+    if dst.exists():
+        shutil.rmtree(dst)
+    tmp.rename(dst)
+
+
+def sync_cache_in(instance_id: int, title_id: str) -> None:
+    """Pulls the shared cache (CPU JIT translations + compiled GPU shaders)
+    into this instance before it starts, so it benefits from everything
+    compiled anywhere (manual play on the reference install, or any other
+    instance) since it last ran -- without this, a fresh or rarely-used
+    instance recompiles shaders from zero, which is the main source of
+    in-match stutter."""
+    _replace_dir(_cache_dir(instance_id, title_id), _shared_cache_dir(title_id))
+
+
+def sync_cache_out(instance_id: int, title_id: str) -> None:
+    """Pushes this instance's cache back to the shared location after it
+    stops, so whatever it compiled this session helps every other instance
+    (and manual play) from now on.
+
+    CAVEAT: this is a last-writer-wins copy, not a merge -- Ryujinx's cache
+    files aren't mergeable outside the emulator itself. Fine for the common
+    case (one instance at a time, or instances mostly hitting the same
+    content), but if two instances run concurrently and each compiles
+    something the other doesn't, whichever calls this last overwrites the
+    shared cache with its own version, silently dropping the other's unique
+    additions from the shared pool (that instance still keeps its own copy
+    locally, until its next sync_cache_in overwrites it in turn)."""
+    _replace_dir(_shared_cache_dir(title_id), _cache_dir(instance_id, title_id))
 
 
 def _write_config(
