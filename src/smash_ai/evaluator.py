@@ -5,6 +5,7 @@ returns the reward earned since the previous call:
 
     reward = DAMAGE_WEIGHT * (damage dealt to P2 - damage taken by P1)
              + STOCK_REWARD * (stocks P2 lost - stocks P1 lost)
+             + HEAL_WEIGHT * (percent P1 healed - percent P2 healed)
 
 plus a terminal +/-(WIN_REWARD + early) when the results screen shows up, where
 early = EARLY_REWARD + TIME_WEIGHT * seconds left if the fight ended with time
@@ -27,8 +28,10 @@ DAMAGE_WEIGHT = 0.01     # reward per percent of damage
 STOCK_REWARD = 0.5       # per stock taken / lost (a KO is worth ~50% of damage)
 WIN_REWARD = 1.0
 CLOCK_EVERY = 3         # read the clock on every Nth update
-EARLY_REWARD = 1.0       # flat extra for a fight that ends before the clock runs out
+EARLY_REWARD = 0.5       # flat extra for a fight that ends before the clock runs out
 TIME_WEIGHT = 0.01       # per second left on the clock, on top of that
+HEAL_WEIGHT = 0.005      # per percent P1 heals; opponent healing costs the same
+MAX_HEAL = 30            # a confirmed drop bigger than this is a misread, not healing
 MAX_JUMP = 60            # a single hit can't plausibly add more than this
 CONFIRM = 2              # frames a reading must repeat to be accepted when it drops
 
@@ -41,10 +44,12 @@ class PercentTracker:
     def __init__(self) -> None:
         self.value = 0
         self.kos = 0  # times the percent has been reset by a KO
+        self.healed = 0  # percent recovered by the latest update (some moves/items heal)
         self._candidate: int | None = None
         self._seen = 0
 
     def update(self, reading: int | None) -> int:
+        self.healed = 0
         if reading is None or reading == self.value:
             self._candidate, self._seen = None, 0
         elif self.value < reading <= self.value + MAX_JUMP:
@@ -56,6 +61,9 @@ class PercentTracker:
             if self._seen >= CONFIRM and reading == 0:  # a KO resets the percent
                 self.value, self._candidate, self._seen = 0, None, 0
                 self.kos += 1
+            elif self._seen >= CONFIRM and 0 < self.value - reading <= MAX_HEAL:  # healing
+                self.healed = self.value - reading
+                self.value, self._candidate, self._seen = reading, None, 0
         return self.value
 
 
@@ -128,5 +136,5 @@ class MatchEvaluator:
         # A KO resets the victim's percent to 0; that drop isn't "damage".
         dealt = after2 - before[1] if self.p2.kos == before[3] else after2
         taken = after1 - before[0] if self.p1.kos == before[2] else after1
-        reward = DAMAGE_WEIGHT * (dealt - taken) + STOCK_REWARD * ((self.p2.kos - before[3]) - (self.p1.kos - before[2]))
+        reward = DAMAGE_WEIGHT * (dealt - taken) + HEAL_WEIGHT * (self.p1.healed - self.p2.healed) + STOCK_REWARD * ((self.p2.kos - before[3]) - (self.p1.kos - before[2]))
         return Step(reward, after1, after2)
