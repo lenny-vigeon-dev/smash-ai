@@ -31,15 +31,20 @@ CLOCK_EVERY = 3         # read the clock on every Nth update
 EARLY_REWARD = 0.5       # flat extra for a fight that ends before the clock runs out
 TIME_WEIGHT = 0.01       # per second left on the clock, on top of that
 HEAL_WEIGHT = 0.005      # per percent P1 heals; opponent healing costs the same
-MAX_HEAL = 30            # a confirmed drop bigger than this is a misread, not healing
 MAX_JUMP = 60            # a single hit can't plausibly add more than this
-CONFIRM = 2              # frames a reading must repeat to be accepted when it drops
+CONFIRM = 2              # frames a reading must repeat to be accepted when it isn't a plausible rise
 
 
 class PercentTracker:
     """Keeps a fighter's percent monotonic: it only rises (by plausible jumps)
     until a KO resets it to 0, so dropped digits, flipped digits and unreadable
-    frames don't show up as damage."""
+    frames don't show up as damage.
+
+    Anything that isn't a plausible rise (a drop, or a jump bigger than
+    MAX_JUMP -- including a one-off misread that an *earlier* plausible-looking
+    jump let through) is believed only once it repeats CONFIRM times in a row,
+    same safeguard as ClockTracker: a single bad frame can't get "stuck" and
+    silently kill the reward signal for the rest of the stock."""
 
     def __init__(self) -> None:
         self.value = 0
@@ -52,18 +57,19 @@ class PercentTracker:
         self.healed = 0
         if reading is None or reading == self.value:
             self._candidate, self._seen = None, 0
-        elif self.value < reading <= self.value + MAX_JUMP:
-            self.value = reading
-            self._candidate, self._seen = None, 0
-        else:  # lower than before, or an implausible jump: only believe it if it repeats
-            self._seen = self._seen + 1 if reading == self._candidate else 1
-            self._candidate = reading
-            if self._seen >= CONFIRM and reading == 0:  # a KO resets the percent
-                self.value, self._candidate, self._seen = 0, None, 0
+            return self.value
+        if self.value < reading <= self.value + MAX_JUMP:
+            self.value, self._candidate, self._seen = reading, None, 0
+            return self.value
+        near = self._candidate is not None and abs(reading - self._candidate) <= 1
+        self._seen = self._seen + 1 if near else 1
+        self._candidate = reading
+        if self._seen >= CONFIRM:
+            if reading == 0:  # a KO resets the percent
                 self.kos += 1
-            elif self._seen >= CONFIRM and 0 < self.value - reading <= MAX_HEAL:  # healing
+            elif reading < self.value:
                 self.healed = self.value - reading
-                self.value, self._candidate, self._seen = reading, None, 0
+            self.value, self._candidate, self._seen = reading, None, 0
         return self.value
 
 
