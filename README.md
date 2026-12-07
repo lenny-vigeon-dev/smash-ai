@@ -237,7 +237,12 @@ Everything else in `src/smash_ai/` is Smash Ultimate-specific:
 - `smash_instance.py` — `SmashInstance` (extends `RyujinxInstance` with
   observation-frame cropping/resizing and a semantic action API) and
   `FightSmashInstance` (the handle `start_fight()` returns once a match has
-  actually started).
+  actually started). By default `start_fight()` also cycles R a random 0..7
+  times before confirming, landing the fighter on a random costume/colour
+  each game (`randomize_costume=False` to disable) -- so the model sees its
+  fighter in varied skins instead of always the default, which matters once
+  it has to recognise its own fighter regardless of player slot. The number
+  of R presses used is on the returned handle as `fight.costume`.
 - `paths.py` — this game's title ID, NSP path, and templates directory
   (generic paths like `RYUJINX_EXE` live in `ryujinx/paths.py` instead).
 

@@ -11,6 +11,7 @@ ryujinx/frame.py), so all of it is independent of the window size.
 from __future__ import annotations
 
 import math
+import random
 import time
 from pathlib import Path
 
@@ -328,8 +329,18 @@ def pick_character(
     raise NavigationError(f"Could not reach character {character!r} in {max_steps} steps")
 
 
-def start_fight(hwnd, pad: VirtualPad) -> None:
-    """From character-select with the fighter confirmed, starts the match."""
+MAX_COSTUMES = 7  # R cycles through a fighter's alternate costumes, wrapping after this many presses
+
+
+def start_fight(hwnd, pad: VirtualPad, *, randomize_costume: bool = True) -> int:
+    """From character-select with the fighter confirmed, starts the match.
+
+    `randomize_costume` cycles R a random 0..MAX_COSTUMES times first, landing
+    on a random costume/colour for the confirmed fighter -- so recordings and
+    self-play vary the fighter's look instead of always using the default,
+    which matters once the model has to recognise its own fighter from any
+    position (e.g. playing as P2). Returns how many times R was pressed (0 if
+    `randomize_costume` is False)."""
     library = ImageLibrary.load(SCREENS_LIBRARY_DIR)
 
     for _ in range(10):
@@ -341,7 +352,12 @@ def start_fight(hwnd, pad: VirtualPad) -> None:
     else:
         raise NavigationError("Fighter confirmation ('Ready to Fight') never appeared")
 
+    costume = random.randint(0, MAX_COSTUMES) if randomize_costume else 0
+    for _ in range(costume):
+        pad.tap("r", hold=TAP_HOLD, post_delay=0.3)
+
     pad.tap("start", hold=TAP_HOLD, post_delay=2.0)
+    return costume
 
     # Whole-frame matching can't recognise a match on its own (the stage
     # backdrop changes every game), so besides a direct "in_match" hit, a match

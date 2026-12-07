@@ -61,8 +61,9 @@ class FightSmashInstance:
     just delegate to the parent instance -- see smash_instance.py's history
     in draft.py for why this doesn't own its own frame-timing state."""
 
-    def __init__(self, parent: "SmashInstance") -> None:
+    def __init__(self, parent: "SmashInstance", *, costume: int = 0) -> None:
         self.parent = parent
+        self.costume = costume  # number of R presses used to pick the fighter's costume/colour
 
     def get_frame(self) -> tuple[np.ndarray, int]:
         return self.parent.get_frame()
@@ -112,19 +113,26 @@ class SmashInstance(RyujinxInstance):
         mode = "rgb" if self.output_is_rgb else "gray"
         return extract_frame(frame, mode=mode, size=self.output_resolution), frame_id
 
-    def start_fight(self, ruleset_name: str, character: str = "lucina", *, debug_view: bool = False) -> FightSmashInstance:
+    def start_fight(
+        self, ruleset_name: str, character: str = "lucina", *, debug_view: bool = False, randomize_costume: bool = True,
+    ) -> FightSmashInstance:
         """Boots this instance (if not already running -- safe to call
         start_instance() yourself first, e.g. to pause/resume before
         fighting) and navigates Title -> Smash -> `ruleset_name` ->
         character select (`character`) -> match start. `debug_view` draws
-        the character-select cursor chase in the terminal."""
+        the character-select cursor chase in the terminal. `randomize_costume`
+        picks a random costume/colour for the fighter before starting (see
+        navigator.start_fight) so the model sees its fighter in different
+        skins across games -- useful regardless of which player slot it ends
+        up controlling. The costume index used is on the returned
+        FightSmashInstance as `.costume`."""
         if self.proc is None:
             self.start_instance()
         boot_to_main_hub(self.hwnd, self.pad)
         enter_smash_rules(self.hwnd, self.pad, ruleset_name)
         pick_character(self.hwnd, self.pad, character, debug_view=debug_view)
-        _navigator_start_fight(self.hwnd, self.pad)
-        return FightSmashInstance(self)
+        costume = _navigator_start_fight(self.hwnd, self.pad, randomize_costume=randomize_costume)
+        return FightSmashInstance(self, costume=costume)
 
     def send_smash_input(
         self,

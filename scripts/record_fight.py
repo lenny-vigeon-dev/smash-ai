@@ -76,9 +76,10 @@ with SmashInstance(instance_id=0, hide_logs=not args.show_logs) as instance:  # 
     print(f"[record] controller: {description}")
     forwarder = InputForwarder(instance.pad, source)
 
+    costume = None
     try:
         if args.auto:
-            instance.start_fight(args.ruleset, args.character)
+            costume = instance.start_fight(args.ruleset, args.character).costume
             forwarder.start()
         else:
             instance.start_instance()
@@ -95,7 +96,7 @@ with SmashInstance(instance_id=0, hide_logs=not args.show_logs) as instance:  # 
             out_dir = session_dir / f"{saved + 1:02d}"
             recorder = FightRecorder(
                 instance.hwnd, forwarder, out_dir, fps=args.fps, codec=args.codec, output_size=output_size,
-                extra={"controller": description, "auto": args.auto},
+                extra={"controller": description, "auto": args.auto, "costume": costume},
             )
             recorder.start()
             print(f"[record] RECORDING -> {out_dir}")
