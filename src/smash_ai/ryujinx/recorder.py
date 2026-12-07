@@ -13,9 +13,14 @@ the recorder only reads its log. Frames and input share one clock
 
 Slots: the video is constant-frame-rate. Slot k is nominally at
 `t_first + k / fps`; when the capture loop falls behind, the missing slots are
-filled with a copy of the previous frame (flagged in `frame_dup`) so video time
-always equals wall time. Per-slot controller state is the latest state at or
-before the slot's nominal time.
+filled with a copy of the previous frame. `frame_dup` flags *every* slot whose
+pixels are identical to the previous slot's -- that catch-up copy, but also
+(usually more often) a slot where the capture arrived on schedule but the game
+itself hadn't rendered a new frame yet (Ryujinx running below the capture's
+target fps re-presents the same backbuffer; DXGI/dxcam still hands back a
+"fresh" frame right on time, so this case is invisible to anything that only
+watches capture timing -- it has to be caught by comparing pixels). Per-slot
+controller state is the latest state at or before the slot's nominal time.
 
 Output (in `out_dir`): video.mp4, inputs.npz, meta.json -- see `FightRecorder.stop`.
 """
@@ -326,7 +331,7 @@ class FightRecorder:
                 data = frame.tobytes()
                 stdin.write(data)
                 self._frame_t.append(t)
-                self._frame_dup.append(False)
+                self._frame_dup.append(prev is not None and data == prev)
                 prev = data
         except (OSError, RuntimeError) as exc:  # broken pipe, bad frame size...
             self._error = f"{type(exc).__name__}: {exc}"
