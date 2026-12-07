@@ -35,7 +35,7 @@ Edit [src/smash_ai/ryujinx/paths.py](src/smash_ai/ryujinx/paths.py) to match you
 | Constant | Meaning |
 |---|---|
 | `RYUJINX_EXE` | Path to `Ryujinx.exe`. |
-| `REFERENCE_RYUJINX_DATA_DIR` | Your existing, already-working Ryujinx data dir (default: `%USERPROFILE%\AppData\Roaming\Ryujinx`). Used as a reference to copy keys/save data and junction the firmware from. |
+| `REFERENCE_RYUJINX_DATA_DIR` | Your existing, already-working Ryujinx data dir (default: `%USERPROFILE%\AppData\Roaming\Ryujinx`). Used as a reference to copy keys/save data/shader cache and junction the firmware from. |
 
 Game-specific paths (the Smash Ultimate `.nsp`, its title ID, the templates
 directory) live separately in
@@ -45,6 +45,28 @@ Each automated instance gets its own isolated data directory under
 `instances/instance_<N>/` (own save data, config, controller binding) so
 multiple instances don't collide — see
 [src/smash_ai/instance_setup.py](src/smash_ai/instance_setup.py).
+
+An instance's CPU/shader cache is synced with the *shared* one -- the
+reference install's own `games/<title_id>/cache`, the same spot it uses
+itself -- on every `start_instance()`/`stop_instance()`, not just the first:
+`start_instance()` pulls the shared cache in before launching, and
+`stop_instance()` pushes the instance's cache back out once Ryujinx has
+actually exited (`instance_setup.sync_cache_in`/`sync_cache_out`). Without
+this, every instance recompiled every shader from zero as it hit it, which is
+the biggest source of in-match stutter -- now manual play and every automated
+instance draw from, and feed into, one growing pool. The copy is skipped when
+the two already match in size, so a sync with nothing new to move is cheap.
+
+Caveat: this is a last-writer-wins copy, not a merge (Ryujinx's cache files
+aren't mergeable outside the emulator itself). Fine for the common case --
+one instance at a time, or instances mostly hitting the same content -- but
+if two instances run concurrently and each compiles something unique,
+whichever stops last overwrites the shared pool with its own version, quietly
+dropping the other's unique additions from it (that instance still keeps its
+own copy locally until its *next* start pulls the shared one back over it).
+Shader recompilation after a Ryujinx version update isn't avoidable this way
+either: the cache is tied to the emulator build
+(`cache/cpu/<core>/<version>-*.cache`).
 
 ### Canonical frame and templates
 
@@ -182,9 +204,14 @@ Notes:
   Switch Pro Controller works; XInput pads work too (`ryujinx/input_source.py`).
 - Needs `ffmpeg` on PATH and the emulator window fully visible on the primary
   monitor (DXGI desktop duplication via `dxcam`: don't cover or move it).
-- If capture falls behind, missing frames repeat the previous one and are
-  flagged in `frame_dup`, so video time equals wall time. A warm-up stall of
-  ~20 duplicated frames at the start is normal.
+- If capture falls behind, missing frames repeat the previous one, so video
+  time equals wall time. `frame_dup` flags every frame whose pixels are
+  identical to the previous one -- that catch-up repeat, but also (usually the
+  bigger share) a frame the emulator simply hadn't updated yet, which is
+  otherwise invisible since capture timing looks fine. 5-25% is typical for
+  this emulator at 60fps capture; it means Ryujinx isn't actually rendering a
+  new frame every slot, not that recording/replay is broken. A warm-up stall of
+  ~20 duplicated frames at the start is normal on top of that.
 - Emulator input lag: a press shows on screen ~8-10 frames (130-170 ms) later.
 - End detection (`results.py`) matches the results-screen rank banner.
 
