@@ -53,19 +53,38 @@ def capture_window(hwnd: int) -> Image.Image:
     if width <= 0 or height <= 0:
         raise ValueError(f"Window {hwnd} has empty client area {width}x{height}")
 
+    # Every GDI object acquired below must be released even if a later step
+    # raises (a transient PrintWindow hiccup while the window is busy -- e.g.
+    # a shader-compilation stall -- used to leak the DC/bitmap here, and
+    # polling this at 4 Hz for a long session could exhaust the process's GDI
+    # handle quota, which then makes CreateCompatibleDC/CreateCompatibleBitmap
+    # fail outright for the rest of the run).
     hwnd_dc = win32gui.GetWindowDC(hwnd)
-    mfc_dc = win32ui.CreateDCFromHandle(hwnd_dc)
-    save_dc = mfc_dc.CreateCompatibleDC()
+    try:
+        mfc_dc = win32ui.CreateDCFromHandle(hwnd_dc)
+        try:
+            save_dc = mfc_dc.CreateCompatibleDC()
+            try:
+                bitmap = win32ui.CreateBitmap()
+                bitmap.CreateCompatibleBitmap(mfc_dc, width, height)
+                try:
+                    save_dc.SelectObject(bitmap)
+                    result = user32.PrintWindow(hwnd, save_dc.GetSafeHdc(), PW_RENDERFULLCONTENT)
+                    bmp_info = bitmap.GetInfo()
+                    bmp_bits = bitmap.GetBitmapBits(True)
+                finally:
+                    win32gui.DeleteObject(bitmap.GetHandle())
+            finally:
+                save_dc.DeleteDC()
+        finally:
+            mfc_dc.DeleteDC()
+    finally:
+        win32gui.ReleaseDC(hwnd, hwnd_dc)
 
-    bitmap = win32ui.CreateBitmap()
-    bitmap.CreateCompatibleBitmap(mfc_dc, width, height)
-    save_dc.SelectObject(bitmap)
+    if not result:
+        raise RuntimeError("PrintWindow failed (result=0)")
 
-    result = user32.PrintWindow(hwnd, save_dc.GetSafeHdc(), PW_RENDERFULLCONTENT)
-
-    bmp_info = bitmap.GetInfo()
-    bmp_bits = bitmap.GetBitmapBits(True)
-    img = Image.frombuffer(
+    return Image.frombuffer(
         "RGB",
         (bmp_info["bmWidth"], bmp_info["bmHeight"]),
         bmp_bits,
@@ -74,14 +93,4 @@ def capture_window(hwnd: int) -> Image.Image:
         0,
         1,
     )
-
-    win32gui.DeleteObject(bitmap.GetHandle())
-    save_dc.DeleteDC()
-    mfc_dc.DeleteDC()
-    win32gui.ReleaseDC(hwnd, hwnd_dc)
-
-    if not result:
-        raise RuntimeError("PrintWindow failed (result=0)")
-
-    return img
 

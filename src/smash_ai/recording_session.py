@@ -12,6 +12,7 @@ from collections.abc import Callable
 import cv2
 import numpy as np
 import win32gui
+import win32ui
 
 from smash_ai.navigator import SCREENS_LIBRARY_DIR
 from smash_ai.results import is_results_screen
@@ -40,7 +41,13 @@ def wait_for_match_start(hwnd: int, forwarder: InputForwarder, *, timeout: float
             return False
         if now >= next_check:
             next_check = now + _SCREEN_EVERY
-            result = library.classify(capture_game(hwnd), threshold=0.55)
+            try:
+                result = library.classify(capture_game(hwnd), threshold=0.55)
+            except (RuntimeError, ValueError, OSError, win32ui.error):
+                # A transient capture hiccup (e.g. the window briefly busy
+                # during a shader-compilation stall) -- skip this check rather
+                # than crashing the whole recording session.
+                result = None
             if result and result[0] == "ready_to_fight":
                 ready_at = now
         events = forwarder.events[seen:]
