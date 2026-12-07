@@ -73,3 +73,22 @@ def p1_won(canonical_bgr: np.ndarray) -> bool:
     x0, y0, x1, y1 = _P1_TAG
     b, g, r = (canonical_bgr[y0:y1, x0:x1, c].astype(np.int16) for c in range(3))
     return float(((r > 170) & (g < 80) & (b < 90)).mean()) >= _P1_TAG_MIN_RED
+
+
+# The "TIME!" banner shown for ~1.5 s when the clock runs out (a KO shows "GAME!"
+# instead, whose letters correlate at only ~0.59). Measured: 0.96-1.00 vs <= 0.59.
+_TIME_BANNER = TEMPLATES_DIR / "time_banner.png"
+_TIME_SEARCH = (300, 200, 1600, 700)  # x0, y0, x1, y1 searched, at half resolution
+TIME_UP_THRESHOLD = 0.8
+
+
+@functools.cache
+def _time_template() -> np.ndarray:
+    return cv2.imread(str(_TIME_BANNER), cv2.IMREAD_GRAYSCALE)
+
+
+def is_time_up(canonical_bgr: np.ndarray) -> bool:
+    """Whether the "TIME!" banner is on screen (the match ended on the clock)."""
+    x0, y0, x1, y1 = _TIME_SEARCH
+    area = _half(cv2.cvtColor(canonical_bgr[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY))
+    return float(cv2.matchTemplate(area, _time_template(), cv2.TM_CCOEFF_NORMED).max()) >= TIME_UP_THRESHOLD

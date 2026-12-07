@@ -192,7 +192,10 @@ Notes:
 
 `evaluator.MatchEvaluator.update(canonical_frame)` returns the reward since the
 previous frame: `0.01 * (damage dealt - damage taken)` in percent, `+/-0.5` per
-stock taken/lost, and `+/-1` when the results screen shows who won. Percents
+stock taken/lost, and `+/-(1 + early)` when the results screen shows who won, where
+`early = 1 + 0.01 * seconds left` if the fight ended with time on the clock
+(else 0; the "TIME!" banner marks a timeout): winning early earns a lot more, losing early costs a lot more. The
+clock is read by `timer.read_seconds_left`. Percents
 are read by `hud.read_percent` (digit template matching on the HUD, integer part
 only); a stock lost is detected as the victim's percent resetting to 0, and
 `PercentTracker` keeps readings monotonic so misreads and hit-animation frames

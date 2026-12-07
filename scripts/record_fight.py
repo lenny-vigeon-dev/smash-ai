@@ -114,7 +114,7 @@ with SmashInstance(instance_id=0, hide_logs=not args.show_logs) as instance:  # 
                     score_log.append((t, step.p1, step.p2, step.reward))
                     if (step.p1, step.p2) != last[0] or step.done:
                         last[0] = (step.p1, step.p2)
-                        end = ("  -- " + ("YOU WIN" if step.p1_won else "YOU LOSE")) if step.done else ""
+                        end = (f"  -- {'YOU WIN' if step.p1_won else 'YOU LOSE'} with {step.seconds_left or 0}s left") if step.done else ""
                         print(f"[score] {t:6.1f}s  you {step.p1:3d}%  opponent {step.p2:3d}%  "
                               f"reward {step.reward:+.2f}  total {total[0]:+.2f}{end}")
 

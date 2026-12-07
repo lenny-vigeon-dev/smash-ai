@@ -6,9 +6,11 @@ returns the reward earned since the previous call:
     reward = DAMAGE_WEIGHT * (damage dealt to P2 - damage taken by P1)
              + STOCK_REWARD * (stocks P2 lost - stocks P1 lost)
 
-plus a terminal WIN_REWARD / -WIN_REWARD when the results screen shows up
-when the last stock goes. A stock lost is recognised as the victim's percent
-dropping back to 0, so no icon reading is needed. Percents come from
+plus a terminal +/-(WIN_REWARD + early) when the results screen shows up, where
+early = EARLY_REWARD + TIME_WEIGHT * seconds left if the fight ended with time
+on the clock, else 0 (the "TIME!" banner means it ran out). Winning early earns much more, and losing early costs
+much more. A stock lost is recognised as
+the victim's percent dropping back to 0, so no icon reading is needed. Percents come from
 hud.read_percent; single-frame misreads and the frames where the HUD is
 mid-animation are smoothed by `PercentTracker`.
 """
@@ -19,11 +21,14 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from smash_ai import hud, results
+from smash_ai import hud, results, timer
 
 DAMAGE_WEIGHT = 0.01     # reward per percent of damage
 STOCK_REWARD = 0.5       # per stock taken / lost (a KO is worth ~50% of damage)
 WIN_REWARD = 1.0
+CLOCK_EVERY = 3         # read the clock on every Nth update
+EARLY_REWARD = 1.0       # flat extra for a fight that ends before the clock runs out
+TIME_WEIGHT = 0.01       # per second left on the clock, on top of that
 MAX_JUMP = 60            # a single hit can't plausibly add more than this
 CONFIRM = 2              # frames a reading must repeat to be accepted when it drops
 
@@ -54,6 +59,35 @@ class PercentTracker:
         return self.value
 
 
+class ClockTracker:
+    """The clock only counts down, about a second per second, so a reading that
+    is far from the last accepted one is probably a misread. Anything else is
+    accepted once it repeats CONFIRM times in a row -- in either direction, so
+    a wrong early value (or the clock vanishing during effects and returning
+    much lower) can't leave it stuck."""
+
+    MAX_DROP = 3   # plausible drop between two readings, in seconds
+    CONFIRM = 3    # repeats needed to accept anything else
+
+    def __init__(self) -> None:
+        self.value: int | None = None
+        self._candidate: int | None = None
+        self._seen = 0
+
+    def update(self, reading: int | None) -> int | None:
+        if reading is None:
+            return self.value
+        if self.value is not None and 0 <= self.value - reading <= self.MAX_DROP:
+            self.value, self._candidate, self._seen = reading, None, 0
+            return self.value
+        near = self._candidate is not None and abs(reading - self._candidate) <= 1
+        self._seen = self._seen + 1 if near else 1
+        self._candidate = reading
+        if self._seen >= self.CONFIRM:
+            self.value, self._candidate, self._seen = reading, None, 0
+        return self.value
+
+
 @dataclass
 class Step:
     reward: float
@@ -61,6 +95,7 @@ class Step:
     p2: int
     done: bool = False
     p1_won: bool | None = None
+    seconds_left: int | None = None  # clock reading at the end (terminal step only)
 
 
 class MatchEvaluator:
@@ -68,14 +103,25 @@ class MatchEvaluator:
         self.p1 = PercentTracker()
         self.p2 = PercentTracker()
         self.finished = False
+        self.clock = ClockTracker()
+        self._updates = 0
+        self.timed_out = False
 
     def update(self, canonical_bgr: np.ndarray) -> Step:
         if self.finished:
             return Step(0.0, self.p1.value, self.p2.value, done=True)
+        if not self.timed_out and results.is_time_up(canonical_bgr):
+            self.timed_out = True
         if results.is_results_screen(canonical_bgr):
             self.finished = True
             won = results.p1_won(canonical_bgr)
-            return Step(WIN_REWARD if won else -WIN_REWARD, self.p1.value, self.p2.value, done=True, p1_won=won)
+            left = 0 if self.timed_out else (self.clock.value or 0)
+            magnitude = WIN_REWARD + (EARLY_REWARD + TIME_WEIGHT * left if left > 0 else 0.0)
+            return Step(magnitude if won else -magnitude, self.p1.value, self.p2.value, done=True, p1_won=won,
+                        seconds_left=left)
+        self._updates += 1
+        if self._updates % CLOCK_EVERY == 1:  # the clock changes slowly; no need to read it every frame
+            self.clock.update(timer.read_seconds_left(canonical_bgr)[0])
         before = (self.p1.value, self.p2.value, self.p1.kos, self.p2.kos)
         after1 = self.p1.update(hud.read_percent(canonical_bgr, 1)[0])
         after2 = self.p2.update(hud.read_percent(canonical_bgr, 2)[0])
